@@ -13,10 +13,9 @@ use chromiumoxide_cdp::cdp::browser_protocol::page::{
 };
 use chromiumoxide_cdp::cdp::browser_protocol::target::EventAttachedToTarget;
 use chromiumoxide_cdp::cdp::js_protocol::runtime::*;
-use chromiumoxide_cdp::cdp::{
-    browser_protocol::page::{self, FrameId},
-    js_protocol::runtime,
-};
+use chromiumoxide_cdp::cdp::browser_protocol::page::{self, FrameId};
+#[cfg(not(feature = "stealth"))]
+use chromiumoxide_cdp::cdp::js_protocol::runtime;
 use chromiumoxide_types::{Method, MethodId, Request};
 
 use crate::error::DeadlineExceeded;
@@ -211,30 +210,45 @@ impl FrameManager {
         }
     }
 
-    /// The commands to execute in order to initialize this frame manager
+    /// The commands to execute in order to initialize this frame manager.
+    ///
+    /// With the `stealth` feature enabled, `Runtime.enable` is omitted to avoid
+    /// the #1 CDP automation detection vector. When `Runtime.enable` is skipped,
+    /// `RuntimeExecutionContextCreated` events are not emitted — callers must use
+    /// `Page.createIsolatedWorld` with an explicit `contextId` for JS evaluation
+    /// instead of relying on `page.evaluate_expression()` (which needs a context
+    /// ID from those events).
     pub fn init_commands(timeout: Duration) -> CommandChain {
         let enable = page::EnableParams::default();
         let get_tree = page::GetFrameTreeParams::default();
         let set_lifecycle = page::SetLifecycleEventsEnabledParams::new(true);
-        let enable_runtime = runtime::EnableParams::default();
-        CommandChain::new(
-            vec![
-                (enable.identifier(), serde_json::to_value(enable).unwrap()),
-                (
-                    get_tree.identifier(),
-                    serde_json::to_value(get_tree).unwrap(),
-                ),
-                (
-                    set_lifecycle.identifier(),
-                    serde_json::to_value(set_lifecycle).unwrap(),
-                ),
-                (
-                    enable_runtime.identifier(),
-                    serde_json::to_value(enable_runtime).unwrap(),
-                ),
-            ],
-            timeout,
-        )
+
+        #[allow(unused_mut)]
+        let mut cmds = vec![
+            (enable.identifier(), serde_json::to_value(enable).unwrap()),
+            (
+                get_tree.identifier(),
+                serde_json::to_value(get_tree).unwrap(),
+            ),
+            (
+                set_lifecycle.identifier(),
+                serde_json::to_value(set_lifecycle).unwrap(),
+            ),
+        ];
+
+        // Runtime.enable triggers RuntimeExecutionContextCreated events which
+        // anti-bot engines (Turnstile, reCAPTCHA) detect as automation signals.
+        // Skip it in stealth mode — use Page.createIsolatedWorld instead.
+        #[cfg(not(feature = "stealth"))]
+        {
+            let enable_runtime = runtime::EnableParams::default();
+            cmds.push((
+                enable_runtime.identifier(),
+                serde_json::to_value(enable_runtime).unwrap(),
+            ));
+        }
+
+        CommandChain::new(cmds, timeout)
     }
 
     pub fn main_frame(&self) -> Option<&Frame> {

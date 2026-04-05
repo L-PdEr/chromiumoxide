@@ -55,6 +55,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "time", "macros"] }
 default = ["bytes"]
 fetcher = ["chromiumoxide_fetcher"]
 bytes = ["dep:bytes"]
+# Skip Runtime.enable during page initialization to avoid CDP detection.
+# Use Page.createIsolatedWorld for JS eval instead of Runtime context events.
+stealth = []
 
 rustls = ["chromiumoxide_fetcher/rustls"]
 native-tls = ["chromiumoxide_fetcher/native-tls"]
