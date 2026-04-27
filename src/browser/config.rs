@@ -97,6 +97,17 @@ pub struct BrowserConfig {
 
     /// Avoid easy bot detection by setting `navigator.webdriver` to false
     pub(crate) hidden: bool,
+
+    /// When true, do NOT inject `--disable-extensions` even if the
+    /// `extensions` list is empty. The default chromiumoxide behavior
+    /// adds `--disable-extensions` whenever no user extensions are
+    /// loaded, which also prevents Chromium component extensions like
+    /// Widevine DRM from registering — Spotify Web Player's play button
+    /// stays disabled on a vanilla launch as a result. Setting this to
+    /// `true` lets component extensions register without forcing the
+    /// caller to side-load a stub user extension. Default: false (legacy
+    /// behavior).
+    pub(crate) enable_extensions: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -122,6 +133,7 @@ pub struct BrowserConfigBuilder {
     request_intercept: bool,
     cache_enabled: bool,
     hidden: bool,
+    enable_extensions: bool,
 }
 
 impl BrowserConfig {
@@ -158,6 +170,7 @@ impl Default for BrowserConfigBuilder {
             request_intercept: false,
             cache_enabled: true,
             hidden: false,
+            enable_extensions: false,
         }
     }
 }
@@ -258,6 +271,21 @@ impl BrowserConfigBuilder {
         for ext in extensions {
             self.extensions.push(ext.into());
         }
+        self
+    }
+
+    /// Suppress chromiumoxide's default `--disable-extensions` injection
+    /// even when no user extensions are loaded. Required for Chromium
+    /// component extensions like Widevine DRM to register: when
+    /// `--disable-extensions` is present, Chromium also disables the
+    /// component extension bundle, leaving the Spotify / Netflix / Apple
+    /// Music play button greyed out under "Playback of protected content
+    /// is not enabled in your browser."
+    ///
+    /// Backward-compatible: callers that don't invoke this method still
+    /// get the legacy `--disable-extensions` flag.
+    pub fn enable_extensions(mut self) -> Self {
+        self.enable_extensions = true;
         self
     }
 
@@ -362,6 +390,7 @@ impl BrowserConfigBuilder {
             request_intercept: self.request_intercept,
             cache_enabled: self.cache_enabled,
             hidden: self.hidden,
+            enable_extensions: self.enable_extensions,
         })
     }
 }
@@ -380,14 +409,19 @@ impl BrowserConfig {
             builder.arg(Arg::value("remote-debugging-port", self.port));
         }
 
-        if self.extensions.is_empty() {
-            builder.arg(Arg::key("disable-extensions"));
-        } else {
+        if !self.extensions.is_empty() {
             builder.args(
                 self.extensions
                     .iter()
                     .map(|e| Arg::value("load-extension", e)),
             );
+        } else if !self.enable_extensions {
+            // Legacy behavior: no user extensions and `enable_extensions`
+            // not opted in → suppress all extensions including Chromium
+            // components. Callers that need component extensions like
+            // Widevine DRM must call `.enable_extensions()` on the
+            // builder to skip this flag.
+            builder.arg(Arg::key("disable-extensions"));
         }
 
         if let Some(ref user_data) = self.user_data_dir {
